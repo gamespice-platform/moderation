@@ -1,0 +1,16 @@
+# Runtime scripts checked by gs-ci scripts/check-gd-perf.py (tools/gd_perf_lint.py).
+# One fnmatch glob per line over tracked paths. Baseline: ci/efficiency/gd-perf.tsv (shrink only).
+addons/gs_moderation/core/gs_punishment.gd
+addons/gs_moderation/core/gs_punishment_subject.gd
+addons/gs_moderation/gs_moderation_plugin.gd
+addons/gs_moderation/integrations/gs_mod_tool_commands.gd
+addons/gs_moderation/integrations/gs_mod_tool_completion.gd
+addons/gs_moderation/runtime/gs_moderation_manager.gd
+addons/gs_moderation/store/gs_punishment_schema.gd
+addons/gs_moderation/store/gs_punishment_store.gd
+addons/gs_moderation/store/gs_punishment_store_file.gd
+addons/gs_moderation/store/gs_punishment_store_rest.gd
+addons/gs_moderation/store/gs_punishment_store_sql.gd
+
+# Run once or per event (specs, validation, parsing, serialization), not per frame:
+cold+: ^(from_.*|to_.*|describe.*|specs|cvar_specs|set_cvar|follow_cvars|validate.*|parse_.*|_parse_.*|serialize.*|deserialize.*|save.*|_save.*|open.*|close.*|start.*|stop.*|connect.*|disconnect.*)$
