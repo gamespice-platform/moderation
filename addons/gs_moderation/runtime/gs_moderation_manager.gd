@@ -114,6 +114,12 @@ var store: GSPunishmentStore = null
 ## lookup.
 var key_for_peer: Callable = Callable()
 
+## The local viewer's immunity, set by the host from its own permission system. Above 0 the viewer may moderate: a scoreboard's row menu (GameSpice Menu) offers Ban only when [method viewer_may_moderate] says so. It only decides what is [i]offered[/i]; [method issue] still checks immunity itself.
+var viewer_immunity: int = 0
+
+## Overrides [member viewer_immunity] when valid: `func() -> bool`, for a host whose answer is a permission ("ban") and not a rank.
+var viewer_permission_fn: Callable = Callable()
+
 ## id -> GSPunishment, everything known.
 var _records: Dictionary = {}
 ## subject -> Array[String] of ids, so a lookup does not walk every record.
@@ -600,6 +606,13 @@ func _subject_for(peer: int) -> String:
 
 
 # --- Immunity --------------------------------------------------------------
+
+## Whether the local viewer holds the permission or the immunity to punish: false until the host sets [member viewer_immunity] or [member viewer_permission_fn].
+func viewer_may_moderate() -> bool:
+	if viewer_permission_fn.is_valid():
+		return bool(viewer_permission_fn.call())
+	return viewer_immunity > 0
+
 
 func _may_act_on(actor_immunity: int, target_immunity: int) -> bool:
 	if actor_immunity > target_immunity:

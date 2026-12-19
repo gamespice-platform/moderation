@@ -18,7 +18,7 @@ extends "res://examples/moderation_selftest_mid.gd"
 ## client and none of them erroring.
 
 
-const CHECKS := 278
+const CHECKS := 282
 
 
 func _ready() -> void:

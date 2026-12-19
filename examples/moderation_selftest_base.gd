@@ -295,6 +295,15 @@ func _test_immunity() -> void:
 	)
 	_check(permitted.ok, "unless a community says otherwise")
 
+	# The scoreboard row menu asks the registered service whether to offer Ban.
+	var svc := GSRegistry.get_service(GSModerationManager.SERVICE)
+	_check(svc != null and svc.has_method(&"viewer_may_moderate") and svc.has_method(&"ban_uid"), "the registered service answers viewer_may_moderate and ban_uid")
+	_check(not manager.viewer_may_moderate(), "a viewer with no immunity is not offered a ban")
+	manager.viewer_immunity = 50
+	_check(manager.viewer_may_moderate(), "a viewer with immunity is")
+	manager.viewer_permission_fn = func() -> bool: return false
+	_check(not manager.viewer_may_moderate(), "a permission check that says no wins over immunity")
+
 	manager.queue_free()
 	await get_tree().process_frame
 	_done()
