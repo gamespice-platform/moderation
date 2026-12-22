@@ -12,6 +12,9 @@ extends GSPunishmentStore
 ## The two sides may spell a person differently (`uid:tmc:abc` here, `uid:backbone:abc` there), and
 ## a ban whose subject never matches fails silently, so [member to_remote] and [member to_local]
 ## translate at this one place.
+##
+## What the remote last said, and what it has not taken yet, are kept in [member cache_path], so a
+## restart while the remote is down forgets neither its bans nor the writes owed to it.
 
 ## Kept on this machine. Its result decides whether a write succeeded.
 var local: GSPunishmentStore = null
@@ -29,6 +32,10 @@ var to_local: Callable = Callable()
 ## Ids the remote issues itself. They are lifted where they were issued, never from here.
 var remote_id_prefix: String = "site-"
 
+## The file the remote's last list and the owed writes are kept in. Empty puts it beside a file
+## [member local] (`x.json` -> `x.shared.json`), or at `user://moderation.shared.json` otherwise.
+var cache_path: String = ""
+
 ## Whether the last read of the remote succeeded.
 var remote_ok: bool = false
 var remote_failures: int = 0
@@ -38,6 +45,10 @@ var _remote: Dictionary = {}
 
 ## id -> GSPunishment, writes the remote has not taken yet. Retried on the next good read.
 var _pending: Dictionary = {}
+
+var _restored: bool = false
+## The cache file's contents as last read or written, so an unchanged list is not rewritten.
+var _saved: String = ""
 
 
 func _init(p_local: GSPunishmentStore = null, p_remote: GSPunishmentStore = null) -> void:
@@ -59,6 +70,7 @@ func load_all() -> GSResult:
 	if local == null:
 		return GSResult.fail(GSError.CODE_STATE, "A layered punishment store needs a local one.")
 
+	_restore()
 	await _load_remote()
 	var mine: GSResult = await local.load_all()
 	if not mine.ok:
@@ -99,7 +111,10 @@ func _load_remote() -> void:
 		_remote[punishment.id] = punishment
 
 	for id: String in _pending.keys():
-		await _offer(_pending[id])
+		# Removed here while an earlier offer was on the wire.
+		if _pending.has(id):
+			await _offer(_pending[id])
+	_save()
 
 
 func put(punishment: GSPunishment) -> GSResult:
@@ -110,9 +125,11 @@ func put(punishment: GSPunishment) -> GSResult:
 	if local == null:
 		return GSResult.fail(GSError.CODE_STATE, "A layered punishment store needs a local one.")
 
+	_restore()
 	var stored: GSResult = await local.put(punishment)
 	if stored.ok:
 		await _offer(punishment)
+		_save()
 	return stored
 
 
@@ -149,6 +166,7 @@ func remove(id: String) -> GSResult:
 	if local == null:
 		return GSResult.fail(GSError.CODE_STATE, "A layered punishment store needs a local one.")
 
+	_restore()
 	var removed: GSResult = await local.remove(id)
 	if not removed.ok:
 		return removed
@@ -162,7 +180,70 @@ func remove(id: String) -> GSResult:
 			GSLog.warn(CHANNEL, "the shared list still holds a record removed here", {
 				"id": id, "why": gone.error.message
 			})
+	_save()
 	return removed
+
+
+func _cache_file() -> String:
+	if cache_path != "":
+		return cache_path
+	if local is GSPunishmentStoreFile:
+		return (local as GSPunishmentStoreFile).path.get_basename() + ".shared.json"
+	return "user://moderation.shared.json"
+
+
+## Reads the cache once, before anything can write over it.
+func _restore() -> void:
+	if _restored or remote == null:
+		return
+	_restored = true
+	var file := _cache_file()
+	if not FileAccess.file_exists(file):
+		return
+	var read := GSPaths.read_text(file)
+	var parsed: Variant = JSON.parse_string(str(read.value)) if read.ok else null
+	if not (parsed is Dictionary):
+		GSLog.warn(CHANNEL, "the kept copy of the shared list is unreadable", {"path": file})
+		return
+	_read_records((parsed as Dictionary).get("remote"), _remote)
+	_read_records((parsed as Dictionary).get("pending"), _pending)
+	_saved = _cache_text()
+
+
+func _read_records(entries: Variant, into: Dictionary) -> void:
+	if not (entries is Array):
+		return
+	for entry in (entries as Array):
+		if not (entry is Dictionary):
+			continue
+		var punishment := GSPunishment.from_dictionary(entry as Dictionary)
+		if punishment.validate().ok:
+			into[punishment.id] = punishment
+
+
+func _cache_text() -> String:
+	var lists := {"remote": [], "pending": []}
+	for punishment: GSPunishment in _remote.values():
+		(lists["remote"] as Array).append(punishment.to_dictionary())
+	for punishment: GSPunishment in _pending.values():
+		(lists["pending"] as Array).append(punishment.to_dictionary())
+	return JSON.stringify(lists, "  ")
+
+
+func _save() -> void:
+	if not _restored:
+		return
+	var text := _cache_text()
+	if text == _saved:
+		return
+	var written := GSPaths.write_text(_cache_file(), text)
+	if not written.ok:
+		GSLog.warn(CHANNEL, "the shared list could not be kept for the next start", {
+			"why": written.error.message
+		})
+		return
+	_saved = text
+	GSWeb.sync_filesystem()
 
 
 func _is_remote_only(id: String) -> bool:

@@ -37,8 +37,8 @@ What the dialects still differ in, and why the spec is shaped the way it is: `id
 
 `GSPunishmentStoreLayered` puts a shared list (`remote`, normally the REST store) over this server's own (`local`), for a server that must keep moderating while a website is down.
 
-- **A write lands locally first and that result is the answer.** The remote is then offered the record; what it does not take is retried after the next good read (in memory only, so a restart forgets the retry but not the record).
-- **A failed remote read keeps the remote's last list.** It never fails the load.
+- **A write lands locally first and that result is the answer.** The remote is then offered the record; what it does not take is retried after the next good read, also after a restart.
+- **A failed remote read keeps the remote's last list.** It never fails the load. That list and the owed writes are kept in `cache_path` (`moderation.shared.json` beside a file store), so a server restarted during an outage still enforces the site's bans.
 - **The remote's copy of a record wins**, except over a lift made here that it has not heard about.
 - **`site-` ids are the remote's own** (`remote_id_prefix`): lifting one here is refused.
 - **`to_remote` / `to_local` translate the subject**, because two systems rarely spell a person alike and a mismatch enforces nothing without an error. `to_remote` returning `""` keeps a record local.

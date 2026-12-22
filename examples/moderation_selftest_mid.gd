@@ -662,9 +662,55 @@ func _test_layered_store() -> void:
 	await manager.load_all()
 	_check(not manager.is_banned_key("uid:tmc:mal"), "a ban lifted on the site is lifted here")
 
+	await _check_layered_restart(manager, api, http, site)
+
 	manager.queue_free()
 	http.queue_free()
 	api.stop()
 	api.queue_free()
 	await get_tree().process_frame
 	_done()
+
+
+## A restart during an outage: only the files survive.
+func _check_layered_restart(manager: GSModerationManager, api: Node, http: GSHttp, site: GSPunishment) -> void:
+	var store := manager.store as GSPunishmentStoreLayered
+	var file := store.local as GSPunishmentStoreFile
+	api.records["site-7"] = site.to_dictionary()
+	await manager.load_all()
+	api.fail_all = true
+	var owed: GSResult = await manager.issue(GSPunishment.Kind.GAG, "uid:tmc:lee", "spam")
+	var owed_id: String = (owed.value as GSPunishment).id if owed.ok else ""
+	var restarted := _restarted_shared(file.path, api.base_url(), http, store)
+	add_child(restarted)
+	await get_tree().process_frame
+	await restarted.load_all()
+	_check(restarted.is_banned_key("uid:tmc:mal"), "a site ban is still in force after a restart without the site")
+	api.fail_all = false
+	await restarted.load_all()
+	_check(api.records.has(owed_id), "and a write the site never took is offered after the restart")
+	api.records.erase("site-7")
+	await restarted.load_all()
+	api.fail_all = true
+	var again := _restarted_shared(file.path, api.base_url(), http, store)
+	add_child(again)
+	await get_tree().process_frame
+	await again.load_all()
+	_check(not again.is_banned_key("uid:tmc:mal"), "a lifted site ban does not come back with a restart")
+	restarted.queue_free()
+	again.queue_free()
+
+
+## A manager as a freshly started server builds it, over the same files.
+func _restarted_shared(
+	path: String, url: String, http: GSHttp, like: GSPunishmentStoreLayered
+) -> GSModerationManager:
+	var store := GSPunishmentStoreLayered.new(
+		GSPunishmentStoreFile.new(path), GSPunishmentStoreRest.new(url, http)
+	)
+	store.to_remote = like.to_remote
+	store.to_local = like.to_local
+	var manager := GSModerationManager.new()
+	manager.store = store
+	manager.register_mute_source = false
+	return manager
