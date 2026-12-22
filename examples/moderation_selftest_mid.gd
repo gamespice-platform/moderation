@@ -545,3 +545,75 @@ func _check_rest_failures(
 	var removed: GSResult = await store.remove(ban.id)
 	_check(removed.ok, "a record can be deleted")
 	_check(not api.records.has(ban.id), "and is gone from the API")
+
+
+## This server's file under a shared API, with the two spelling a person differently.
+func _test_layered_store() -> void:
+	_section("a shared list over this server's own")
+
+	var api: Node = preload("res://examples/punishment_api_server.gd").new()
+	api.name = "SharedApi"
+	add_child(api)
+	var started: GSResult = api.start(0)
+	if not _check(started.ok, "a shared API is listening", str(started.error)):
+		api.queue_free()
+		_done()
+		return
+	var http := GSHttp.new()
+	add_child(http)
+	await get_tree().process_frame
+
+	var file := GSPunishmentStoreFile.new(DATA.path_join("layered.json"))
+	var store := GSPunishmentStoreLayered.new(file, GSPunishmentStoreRest.new(api.base_url(), http))
+	store.to_remote = func(subject: String) -> String:
+		return subject.replace("uid:tmc:", "uid:backbone:") if subject.begins_with("uid:tmc:") else ""
+	store.to_local = func(subject: String) -> String:
+		return subject.replace("uid:backbone:", "uid:tmc:")
+	var manager := GSModerationManager.new()
+	manager.store = store
+	manager.register_mute_source = false
+	add_child(manager)
+	await get_tree().process_frame
+
+	var site := GSPunishment.create(GSPunishment.Kind.BAN, "uid:backbone:mal", "site ban", "site", 0)
+	site.id = "site-7"
+	api.records["site-7"] = site.to_dictionary()
+	await manager.load_all()
+	_check(manager.is_banned_key("uid:tmc:mal"), "a site ban is in force under this server's spelling")
+	var lifted: GSResult = await manager.revoke("site-7")
+	_check(not lifted.ok, "and cannot be lifted from here")
+	_check(manager.is_banned_key("uid:tmc:mal"), "so it stays in force")
+
+	var issued: GSResult = await manager.issue(GSPunishment.Kind.GAG, "uid:tmc:kim", "spam")
+	var id: String = (issued.value as GSPunishment).id if issued.ok else ""
+	_check(
+		str((api.records.get(id, {}) as Dictionary).get("subject", "")) == "uid:backbone:kim",
+		"a gag issued here reaches the API under its spelling"
+	)
+	var sent: int = api.records.size()
+	await manager.issue(GSPunishment.Kind.BAN, "ip:203.0.113.9", "bots")
+	_check(api.records.size() == sent, "an address ban stays on this server")
+	_check(manager.is_banned_key("ip:203.0.113.9"), "and is in force here")
+
+	api.fail_all = true
+	var down: GSResult = await manager.load_all()
+	_check(down.ok and manager.is_banned_key("uid:tmc:mal"), "an outage keeps the site's bans in force")
+	await manager.revoke(id)
+	_check(not manager.is_gagged_key("uid:tmc:kim"), "a gag can be lifted during it")
+	api.fail_all = false
+	await manager.load_all()
+	_check(not manager.is_gagged_key("uid:tmc:kim"), "the lift survives the next good read")
+	_check(
+		bool((api.records.get(id, {}) as Dictionary).get("revoked", false)),
+		"which also tells the API about it"
+	)
+	api.records.erase("site-7")
+	await manager.load_all()
+	_check(not manager.is_banned_key("uid:tmc:mal"), "a ban lifted on the site is lifted here")
+
+	manager.queue_free()
+	http.queue_free()
+	api.stop()
+	api.queue_free()
+	await get_tree().process_frame
+	_done()

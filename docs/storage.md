@@ -33,6 +33,16 @@ What the dialects still differ in, and why the spec is shaped the way it is: `id
 - **`GSHttp.get_json` returns the parsed body, not a wrapper around it.**
 - **The `punishments` key must be present.** `document.get("punishments", [])` accepted any JSON object at all (a different shape, a paginated envelope, an error body that happened to be 200) as a successful read of nothing, which means nobody is banned. **The single worst failure this addon has, one default argument away.** The suite serves `{"data": []}` to prove it is refused.
 
+## The layered store
+
+`GSPunishmentStoreLayered` puts a shared list (`remote`, normally the REST store) over this server's own (`local`), for a server that must keep moderating while a website is down.
+
+- **A write lands locally first and that result is the answer.** The remote is then offered the record; what it does not take is retried after the next good read (in memory only, so a restart forgets the retry but not the record).
+- **A failed remote read keeps the remote's last list.** It never fails the load.
+- **The remote's copy of a record wins**, except over a lift made here that it has not heard about.
+- **`site-` ids are the remote's own** (`remote_id_prefix`): lifting one here is refused.
+- **`to_remote` / `to_local` translate the subject**, because two systems rarely spell a person alike and a mismatch enforces nothing without an error. `to_remote` returning `""` keeps a record local.
+
 ## Testing
 
 `moderation_selftest` drives the SQL store against gs-sql's recording driver: which statements, which parameters, in which order, and the row mapping. `moderation_sql_live` runs the same store against real SQLite, Postgres and MySQL through gs-sql's reference gateway: `../gs-sql/tools/test_live.sh . res://examples/moderation_sql_live.tscn`, with `GS_SQL_PG_DSN` and `GS_SQL_MYSQL_DSN` set. Both matter: the recording driver cannot see a dialect bug.

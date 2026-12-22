@@ -18,7 +18,7 @@ extends "res://examples/moderation_selftest_mid.gd"
 ## client and none of them erroring.
 
 
-const CHECKS := 256
+const CHECKS := 268
 
 
 func _ready() -> void:
@@ -48,6 +48,7 @@ func _run() -> void:
 	_test_schema()
 	await _test_sql_store()
 	await _test_rest_store()
+	await _test_layered_store()
 	await _test_mod_tools()
 	await _test_mod_abilities()
 	await _test_mod_commands()

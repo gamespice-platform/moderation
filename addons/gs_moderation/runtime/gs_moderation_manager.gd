@@ -163,13 +163,16 @@ func load_all() -> GSResult:
 		})
 		return loaded
 
+	var before := _records.size()
 	_records.clear()
 	_by_subject.clear()
 
 	for punishment in (loaded.value as Array):
 		_index(punishment as GSPunishment)
 
-	GSLog.info(CHANNEL, "punishments loaded", {
+	# A shared list is read every minute, so an unchanged count is not news.
+	var level := GSLog.Level.DEBUG if _records.size() == before else GSLog.Level.INFO
+	GSLog.at(level, CHANNEL, "punishments loaded", {
 		"records": _records.size(), "store": store.store_name()
 	})
 
