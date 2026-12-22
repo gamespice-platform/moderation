@@ -44,6 +44,9 @@ const MUTE_SERVICE := &"gs_mute_source"
 ## [code]check_admission(uid: String, address: String) -> GSResult[/code].
 const BAN_SERVICE := &"gs_ban_source"
 
+## Where GameSpice Server registers itself; see [method is_chat_muted].
+const SERVER_SERVICE := &"gs_server"
+
 ## A punishment was issued.
 signal punished(punishment: GSPunishment)
 
@@ -546,12 +549,26 @@ func _refuse(punishment: GSPunishment) -> GSResult:
 ## Takes a peer id and maps it through [member key_for_peer], because that is what a
 ## transport knows and a punishment is against something durable.
 func is_voice_muted(peer: int) -> bool:
-	return is_voice_muted_key(_subject_for(peer))
+	return is_voice_muted_key(_subject_for(peer)) or _session_silenced(peer, true)
 
 
 ## Whether a peer may use text chat.
 func is_chat_muted(peer: int) -> bool:
-	return is_gagged_key(_subject_for(peer))
+	return is_gagged_key(_subject_for(peer)) or _session_silenced(peer, false)
+
+
+## GameSpice Server's own `mute` and `gag` commands set a flag on the session and write no record here.
+## A router that finds this manager asks nobody else, so without this those commands silence nobody.
+func _session_silenced(peer: int, voice: bool) -> bool:
+	# Untyped on purpose: this addon does not depend on gs-server.
+	var server: Variant = GSRegistry.get_service(SERVER_SERVICE)
+	if server == null:
+		return false
+	var session: Variant = server.session_of(peer)
+	# `is_silenced` first: it is what clears a flag that has run out.
+	if session == null or not session.is_silenced():
+		return false
+	return session.muted if voice else session.gagged
 
 
 ## The durable subject a peer's punishments are filed under: [member key_for_peer]'s answer.

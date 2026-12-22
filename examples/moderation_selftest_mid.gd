@@ -72,6 +72,7 @@ func _test_voice_actually_asks() -> void:
 	speak.call(1)
 	_check(delivered.size() == 2, "alice is heard (%d listeners)" % delivered.size())
 
+	_voice_server_command(manager, speak, delivered)
 	await _voice_mute(manager, speak, delivered, router)
 
 	await _voice_reconnect(manager, peers, speak, delivered)
@@ -79,6 +80,56 @@ func _test_voice_actually_asks() -> void:
 	router.queue_free()
 	await get_tree().process_frame
 	_done()
+
+
+## What GameSpice Server registers, as far as this addon reads it.
+class ServerSession:
+	extends RefCounted
+	var muted := false
+	var gagged := false
+	var expired := false
+
+	func is_silenced() -> bool:
+		if expired:
+			muted = false
+			gagged = false
+		return muted or gagged
+
+
+class ServerStub:
+	extends Node
+	var sessions := {}
+
+	func session_of(peer: int) -> ServerSession:
+		return sessions.get(peer)
+
+
+## `mute` and `gag` typed at the server console set a flag on the session and write no
+## punishment, and the routers ask only this manager.
+func _voice_server_command(manager: GSModerationManager, speak: Callable, delivered: Array[int]) -> void:
+	var server := ServerStub.new()
+	var alice := ServerSession.new()
+	server.sessions[1] = alice
+	GSRegistry.register(&"gs_server", server)
+
+	_check(not manager.is_chat_muted(1), "a session nobody gagged may chat")
+	_check(not manager.is_chat_muted(9), "a peer with no session is not gagged")
+	alice.gagged = true
+	_check(manager.is_chat_muted(1), "the server's gag command silences her chat")
+	_check(not manager.is_voice_muted(1), "and not her voice")
+	alice.gagged = false
+	alice.muted = true
+	delivered.clear()
+	speak.call(1)
+	_check(delivered.is_empty(), "the server's mute command silences her voice at the router")
+	_check(not manager.is_chat_muted(1), "and not her chat")
+	alice.expired = true
+	delivered.clear()
+	speak.call(1)
+	_check(delivered.size() == 2, "and she is heard again when it runs out")
+
+	GSRegistry.unregister(&"gs_server")
+	server.free()
 
 
 func _voice_mute(manager: GSModerationManager, speak: Callable, delivered: Array[int], router: Node) -> void:
