@@ -410,8 +410,8 @@ func _sql_edges() -> void:
 	var missing := GSSqlDriverSqlite.new("user://never.db")
 	var available := missing.is_available()
 	_check(
-		not available.ok,
-		"the SQLite driver reports the extension is absent",
+		available.ok == ClassDB.can_instantiate(&"SQLite"),
+		"the SQLite driver reports whether the extension is there",
 		"rather than failing on the first write"
 	)
 
