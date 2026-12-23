@@ -610,7 +610,7 @@ func _subject_for(peer: int) -> String:
 ## Whether the local viewer holds the permission or the immunity to punish: false until the host sets [member viewer_immunity] or [member viewer_permission_fn].
 func viewer_may_moderate() -> bool:
 	if viewer_permission_fn.is_valid():
-		return bool(viewer_permission_fn.call())
+		return bool(viewer_permission_fn.call())  # perf-lint: allow dynamic_call the host's hook, asked when a row menu opens
 	return viewer_immunity > 0
 
 
