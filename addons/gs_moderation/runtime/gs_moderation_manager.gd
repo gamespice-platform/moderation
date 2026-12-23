@@ -124,6 +124,10 @@ var viewer_permission_fn: Callable = Callable()
 var _records: Dictionary = {}
 ## subject -> Array[String] of ids, so a lookup does not walk every record.
 var _by_subject: Dictionary = {}
+## How many [method load_all] calls are waiting on the store, and what was issued or lifted
+## meanwhile (id -> GSPunishment): their answer may predate it.
+var _loading: int = 0
+var _changed_while_loading: Dictionary[String, GSPunishment] = {}
 var _registered: bool = false
 var _registered_bans: bool = false
 var _warned_about_mapping: bool = false
@@ -162,7 +166,12 @@ func load_all() -> GSResult:
 	if store == null:
 		return GSResult.fail(GSError.CODE_STATE, "No punishment store.")
 
+	_loading += 1
 	var loaded: GSResult = await store.load_all()
+	_loading -= 1
+	var changed := _changed_while_loading.values()
+	if _loading == 0:
+		_changed_while_loading.clear()
 
 	if not loaded.ok:
 		# Kept, not cleared. Starting with an empty list on a read error readmits
@@ -177,6 +186,8 @@ func load_all() -> GSResult:
 	_by_subject.clear()
 
 	for punishment in (loaded.value as Array):
+		_index(punishment as GSPunishment)
+	for punishment in changed:
 		_index(punishment as GSPunishment)
 
 	# A shared list is read every minute, so an unchanged count is not news.
@@ -198,6 +209,13 @@ func _index(punishment: GSPunishment) -> void:
 	if not ids.has(punishment.id):
 		ids.append(punishment.id)
 		_by_subject[punishment.subject] = ids
+
+
+## Indexes what this server just changed, and keeps it through a load already under way.
+func _index_change(punishment: GSPunishment) -> void:
+	_index(punishment)
+	if _loading > 0:
+		_changed_while_loading[punishment.id] = punishment
 
 
 # --- Issuing ---------------------------------------------------------------
@@ -272,7 +290,7 @@ func issue(
 			"issued centrally; this server enforces rather than adds"
 		)
 
-	_index(punishment)
+	_index_change(punishment)
 	punished.emit(punishment)
 
 	GSLog.info(CHANNEL, "punished", {
@@ -336,6 +354,8 @@ func revoke(
 			typed.revoke_reason = ""
 			return stored.wrap("The lift was not recorded, so it was not applied.")
 
+	# Again: a load that finished during the write replaced the record with an older one.
+	_index_change(typed)
 	revoked.emit(typed, by)
 
 	GSLog.info(CHANNEL, "punishment lifted", {"id": id, "by": by})

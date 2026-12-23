@@ -377,6 +377,8 @@ func _test_store_refusals() -> void:
 		"starting empty on a read error readmits everybody who was ever removed"
 	)
 
+	await _change_during_load(manager)
+
 	# One bad entry does not condemn the file.
 	var mixed := DATA.path_join("mixed.json")
 	GSPaths.write_text(mixed, JSON.stringify({
@@ -584,3 +586,27 @@ func _address_spelling() -> void:
 		"and neither is an address the transport could not report",
 		"that is every client at once"
 	)
+
+
+## A store whose load reads at once and answers when `release` fires.
+class SlowLoadStore:
+	extends GSPunishmentStoreFile
+	signal release
+
+	func load_all() -> GSResult:
+		var res: GSResult = await super()
+		await release
+		return res
+
+
+func _change_during_load(manager: GSModerationManager) -> void:
+	var slow := SlowLoadStore.new(DATA.path_join("slow.json"))
+	manager.store = slow
+	var old: GSResult = await manager.issue(GSPunishment.Kind.BAN, "uid:21", "spam", "console")
+	manager.load_all()
+	await manager.issue(GSPunishment.Kind.BAN, "uid:22", "cheating", "console")
+	await manager.revoke((old.value as GSPunishment).id)
+	slow.release.emit()
+	await get_tree().process_frame
+	_check(manager.is_banned_key("uid:22"), "a ban issued during a load survives the load")
+	_check(not manager.is_banned_key("uid:21"), "and one lifted during it stays lifted")
