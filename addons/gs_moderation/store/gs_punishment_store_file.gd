@@ -27,6 +27,9 @@ var writes: int = 0
 ## cache so a write does not have to re-read.
 var _records: Dictionary = {}
 
+## Whether the file holds something the last read could not take in, so writing would lose it.
+var _unread: bool = false
+
 
 func _init(p_path: String = "user://moderation.json") -> void:
 	path = p_path
@@ -45,8 +48,12 @@ func load_all() -> GSResult:
 		# Not an error. A server that has never punished anybody has no file, and
 		# treating that as a failure would make every fresh install look broken.
 		_records.clear()
+		_unread = false
 		loads += 1
 		return GSResult.success([])
+
+	# Until this read has taken everything in.
+	_unread = true
 
 	var read := GSPaths.read_text(path)
 
@@ -80,32 +87,33 @@ func load_all() -> GSResult:
 
 	var entries: Variant = document.get("punishments", [])
 
-	if entries is Array:
-		for entry in (entries as Array):
-			if not (entry is Dictionary):
-				skipped += 1
-				continue
+	if not (entries is Array):
+		return GSResult.fail(
+			GSError.CODE_INVALID, "The moderation file's 'punishments' is not a list.", path
+		)
 
-			var punishment := GSPunishment.from_dictionary(entry as Dictionary)
-			var valid := punishment.validate()
+	for entry in (entries as Array):
+		if not (entry is Dictionary):
+			skipped += 1
+			continue
 
-			if not valid.ok:
-				# One bad entry does not condemn the file, for the same reason GameSpice Map's
-				# catalogue tolerates one: a server with nine hundred good records and
-				# one typo should moderate with the nine hundred and say which one it
-				# dropped.
-				GSLog.warn(CHANNEL, "skipping an unusable punishment", {
-					"why": valid.error.message
-				})
-				skipped += 1
-				continue
-
-			loaded.append(punishment)
+		var punishment := GSPunishment.from_dictionary(entry as Dictionary)
+		var valid := punishment.validate()
+		if not valid.ok:
+			# One bad entry does not condemn the file, for the same reason GameSpice Map's
+			# catalogue tolerates one: a server with nine hundred good records and
+			# one typo should moderate with the nine hundred and say which one it
+			# dropped.
+			GSLog.warn(CHANNEL, "skipping an unusable punishment", {"why": valid.error.message})
+			skipped += 1
+			continue
+		loaded.append(punishment)
 
 	_records.clear()
 	for punishment in loaded:
 		_records[punishment.id] = punishment
 
+	_unread = skipped > 0
 	loads += 1
 
 	if skipped > 0:
@@ -137,7 +145,31 @@ func remove(id: String) -> GSResult:
 	return _flush()
 
 
+## Keeps a copy of a file the read could not take in, before it is written over.
+func _set_aside() -> GSResult:
+	if not _unread:
+		return GSResult.success(true)
+
+	var copy := "%s.unreadable-%d" % [path, int(Time.get_unix_time_from_system())]  # perf-lint: allow all once after a bad read
+	var error := DirAccess.copy_absolute(path, copy)
+
+	if error != OK:
+		return GSResult.fail(
+			GSError.CODE_IO,
+			"Refusing to write over a moderation file that could not be read or copied.",
+			error_string(error)
+		)
+
+	_unread = false
+	GSLog.warn(CHANNEL, "kept a copy of the moderation file before writing over it", {"copy": copy})  # perf-lint: allow all once after a bad read
+	return GSResult.success(true)
+
+
 func _flush() -> GSResult:
+	var kept := _set_aside()
+	if not kept.ok:
+		return kept
+
 	var entries: Array = []
 
 	for key in _records.keys():

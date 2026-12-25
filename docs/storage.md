@@ -12,6 +12,8 @@ Three rules the shipped stores obey and a subclass must too:
 
 **One bad entry does not condemn the file.** Nine hundred good records and one typo should moderate with the nine hundred and say which one was dropped. Same as GameSpice Map's catalogue.
 
+The file store copies a file it could not take in whole (unparseable, from a newer version, or with entries it skipped) to `<path>.unreadable-<unixtime>` before the next write replaces it, and refuses the write if the copy fails.
+
 ## SQL
 
 The table is defined once, in `GSPunishmentSchema.table_spec()`, as plain data, the same everywhere, so a JSON file, a SQLite file, a Postgres cluster and a MySQL instance never disagree about what a punishment is. A schema written once per backend disagrees with itself within a month, and you find out when a ban reads back with no expiry.
@@ -22,7 +24,7 @@ The table is defined once, in `GSPunishmentSchema.table_spec()`, as plain data, 
 
 **The schema is versioned** through GameSpice SQL's migrator under the component `gs_moderation:<table>`. A database from a newer build is refused rather than read with columns that changed meaning underneath it.
 
-What the dialects still differ in, and why the spec is shaped the way it is: `id`, `subject` and `scope` are `key` columns (VARCHAR on MySQL) because all three are indexed and MySQL cannot index TEXT; `revoked` is 0/1 everywhere and `from_row` reads back a bool, an int or a string because each backend returns a different one; and time is Unix seconds in a BIGINT, never a timestamp type, because a timestamp carries a zone or pretends not to and two servers reading this table are in different places. Placeholders are `?` in every dialect (GameSpice SQL's contract).
+What the dialects still differ in, and why the spec is shaped the way it is: `id`, `subject` and `scope` are `key` columns (VARCHAR on MySQL) because all three are indexed and MySQL cannot index TEXT; `revoked` is 0/1 everywhere and `from_row` reads back a bool, an int or a string because each backend returns a different one; and time is Unix seconds in a BIGINT, never a timestamp type, because a timestamp carries a zone or pretends not to and two servers reading this table are in different places. Placeholders are `?` in every dialect (GameSpice SQL's contract). A NULL column, as in a row written by hand, reads as the field's default.
 
 **Statements are always parameterised.** A ban reason is typed by a moderator and quotes the offender's name half the time. The suite asserts that a reason containing a quote never appears in the statement text, and the live suite writes one with a quote and an emoji and reads it back.
 

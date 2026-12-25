@@ -53,7 +53,7 @@ signal punished(punishment: GSPunishment)
 ## A punishment was lifted early.
 signal revoked(punishment: GSPunishment, by: String)
 
-## A punishment ran out. Emitted when a read notices, not on a timer.
+## A punishment ran out. Emitted once, when a read first notices, not on a timer.
 signal expired(punishment: GSPunishment)
 
 @export_group("Scope")
@@ -124,6 +124,9 @@ var viewer_permission_fn: Callable = Callable()
 var _records: Dictionary = {}
 ## subject -> Array[String] of ids, so a lookup does not walk every record.
 var _by_subject: Dictionary = {}
+
+# id -> the expires_at already announced by [signal expired].
+var _announced_expired: Dictionary[String, int] = {}
 ## How many [method load_all] calls are waiting on the store, and what was issued or lifted
 ## meanwhile (id -> GSPunishment): their answer may predate it.
 var _loading: int = 0
@@ -414,9 +417,17 @@ func active_for(subject: String) -> Array[GSPunishment]:
 			# Noticed on read rather than swept on a timer. A server that was off
 			# overnight would otherwise come up enforcing yesterday's mutes until its
 			# sweep fired.
-			expired.emit(punishment)
+			_announce_expired(punishment)
 
 	return out
+
+
+# A voice router reads this ~50 times a second per speaker; a listener is told once.
+func _announce_expired(punishment: GSPunishment) -> void:
+	if _announced_expired.get(punishment.id) == punishment.expires_at:
+		return
+	_announced_expired[punishment.id] = punishment.expires_at
+	expired.emit(punishment)
 
 
 ## Everything ever recorded against a subject, newest first. The history is the point.

@@ -183,15 +183,17 @@ func _test_expiry() -> void:
 	var record := manager.active_of_kind("uid:9", GSPunishment.Kind.VOICE_MUTE)
 	record.expires_at = int(Time.get_unix_time_from_system()) - 1
 
-	var noticed := [false]
-	manager.expired.connect(func(_p: GSPunishment) -> void: noticed[0] = true)
+	var noticed := [0]
+	manager.expired.connect(func(_p: GSPunishment) -> void: noticed[0] += 1)
 
 	_check(
 		not manager.is_voice_muted_key("uid:9"),
 		"and stops being in force the moment it expires",
 		"a sweep on a timer means a server that was off overnight enforces yesterday"
 	)
-	_check(noticed[0], "the expiry is announced")
+	_check(noticed[0] == 1, "the expiry is announced")
+	manager.is_voice_muted_key("uid:9")
+	_check(noticed[0] == 1, "once, not on every read", str(noticed[0]))
 	_check(
 		manager.history_for("uid:9").size() == 1,
 		"and the record stays on the history"
@@ -347,6 +349,30 @@ func _test_persistence() -> void:
 	_done()
 
 
+func _write_over_unreadable() -> void:
+	var path := DATA.path_join("unread_%d.json" % Time.get_ticks_usec())
+	var original := "{\"format_version\": 99, \"punishments\": []}"
+	GSPaths.write_text(path, original)
+
+	var store := GSPunishmentStoreFile.new(path)
+	await store.load_all()
+	var written: GSResult = await store.put(
+		GSPunishment.create(GSPunishment.Kind.BAN, "uid:50", "x", "console")
+	)
+
+	var kept: Array[String] = []
+	for file in DirAccess.get_files_at(DATA):
+		if file.begins_with(path.get_file() + ".unreadable-"):
+			kept.append(FileAccess.get_file_as_string(DATA.path_join(file)))
+
+	_check(written.ok, "a write still lands over a file that could not be read")
+	_check(kept.size() == 1 and kept[0] == original, "after keeping a copy of what was there")
+
+	GSPaths.write_text(path, "{\"punishments\": {}}")
+	var not_a_list: GSResult = await GSPunishmentStoreFile.new(path).load_all()
+	_check(not not_a_list.ok, "punishments that are not a list are a failure, not nobody")
+
+
 func _test_store_refusals() -> void:
 	_section("what the store refuses, and what it keeps")
 
@@ -397,6 +423,8 @@ func _test_store_refusals() -> void:
 		partial.ok and (partial.value as Array).size() == 2,
 		"with the good ones (%d)" % ((partial.value as Array).size() if partial.ok else -1)
 	)
+
+	await _write_over_unreadable()
 
 	# A read-only store is a legitimate configuration, said plainly.
 	var readonly := _manager(DATA.path_join("ro.json"))

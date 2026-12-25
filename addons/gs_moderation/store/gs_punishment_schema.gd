@@ -146,6 +146,8 @@ static func from_row(row: Variant) -> GSPunishment:
 	else:
 		return null
 
+	values = _without_nulls(values)
+
 	var punishment := GSPunishment.new()
 	punishment.id = str(values.get("id", ""))
 	punishment.kind = GSPunishment.kind_from_name(str(values.get("kind", "warn")))
@@ -174,6 +176,16 @@ static func from_row(row: Variant) -> GSPunishment:
 			punishment.evidence = parsed as Dictionary
 
 	return punishment
+
+
+## A column left NULL (a row written by hand) reads as its default, not as the text "<null>",
+## which as a scope matches no server and leaves a ban unenforced.
+static func _without_nulls(row: Dictionary) -> Dictionary:  # perf-lint: allow all one per row read from a store, column values are mixed
+	var out: Dictionary = {}  # perf-lint: allow all one per row read from a store, column values are mixed
+	for key: Variant in row:
+		if typeof(row[key]) != TYPE_NIL:
+			out[key] = row[key]
+	return out
 
 
 ## A dialect's name, for logs and [code]describe()[/code]. The integers are GameSpice SQL's.

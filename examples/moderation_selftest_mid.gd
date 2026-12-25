@@ -324,6 +324,15 @@ func _check_schema_rows() -> void:
 		})
 		_check(not mapped.revoked, "and false from %s" % type_string(typeof(falsey)))
 
+	var by_hand := GSPunishmentSchema.from_row({
+		"id": "x", "subject": "uid:2", "kind": "ban", "scope": null, "reason": null,
+		"evidence": null
+	})
+	_check(
+		by_hand.scope == "" and by_hand.reason == "" and by_hand.applies_to("surf"),
+		"a NULL column reads as empty, so a hand-inserted ban is enforced"
+	)
+
 	# Rows come back as a Dictionary from some drivers and an Array from others.
 	var as_array := GSPunishmentSchema.from_row(row)
 	_check(as_array != null and as_array.id == mute.id, "an array row maps too")
