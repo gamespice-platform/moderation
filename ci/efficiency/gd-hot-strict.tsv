@@ -1,0 +1,11 @@
+# gd-native-strict
+# Baselines only shrink: scripts/<gate> --update lowers or drops entries and refuses to add.
+addons/gs_moderation/integrations/gs_mod_tool_weapons.gd::_codenames::unported_gdscript	1
+addons/gs_moderation/integrations/gs_mod_tool_weapons.gd::_longest_match::unported_gdscript	9
+addons/gs_moderation/integrations/gs_mod_tool_weapons.gd::_parse::unported_gdscript	20
+addons/gs_moderation/integrations/gs_mod_tool_weapons.gd::_plain::unported_gdscript	1
+addons/gs_moderation/integrations/gs_mod_tool_weapons.gd::_shown::unported_gdscript	1
+addons/gs_moderation/integrations/gs_mod_tool_weapons.gd::complete::unported_gdscript	11
+addons/gs_moderation/integrations/gs_mod_tool_weapons.gd::give_words::unported_gdscript	10
+addons/gs_moderation/integrations/gs_mod_tool_weapons.gd::reply_list::unported_gdscript	12
+addons/gs_moderation/integrations/gs_mod_tool_weapons.gd::summary::unported_gdscript	3
