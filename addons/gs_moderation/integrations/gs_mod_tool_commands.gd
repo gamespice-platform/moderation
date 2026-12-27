@@ -9,34 +9,25 @@ extends RefCounted
 ## commands.alive_fn = func(id: StringName) -> bool: return game.is_alive(int(id))
 ## [/codeblock]
 ##
-## [b]Duck-typed, in the shape [code]GSVoteCommands[/code] set.[/b] The host is anything
-## with [code]add_command[/code] (a [code]GSModule[/code], which then removes every one of
-## them on unload) or [code]command[/code] (a [code]GSConsole[/code]); the server is
-## anything with [code]resolve_target[/code], [code]find_sessions[/code] and
-## [code]playing_sessions[/code]; a command context is anything with [code]args[/code],
-## [code]session[/code] and [code]reply[/code]. So this file names no GameSpice Server class and
-## GameSpice Moderation stays installable without it — which is the rule this addon has kept since
-## it was written, and the reason [code]gs_ban_source[/code] exists.
+## [b]Duck-typed, in the shape [code]GSVoteCommands[/code] set.[/b] The host has [code]add_command[/code]
+## (a [code]GSModule[/code]) or [code]command[/code] (a [code]GSConsole[/code]); the server has
+## [code]resolve_target[/code], [code]find_sessions[/code] and [code]playing_sessions[/code]; a context has
+## [code]args[/code], [code]session[/code] and [code]reply[/code]. No GameSpice Server class is named, so
+## Moderation stays installable without it — the reason [code]gs_ban_source[/code] exists.
 ##
-## [b]Targets go through the server, not through a second parser.[/b] A single player is
-## resolved by [code]resolve_target[/code], which is what [code]kick[/code] uses: the same
-## name, userid, [code]#id[/code], account-id and [code]ip:[/code] forms, the same refusal of
-## an ambiguous name, and the same immunity rule. What is added here is only what the
-## server cannot know: [code]@all[/code], [code]@others[/code], and — when the game says —
-## [code]@alive[/code], [code]@dead[/code] and [code]@team:<name>[/code]. A player the caller
-## cannot outrank is skipped from a group and counted in the reply, never silently.
+## [b]Targets go through the server.[/b] One player is resolved by [code]resolve_target[/code], as
+## [code]kick[/code] does it: the same forms, refusal of an ambiguous name and immunity rule. Added here:
+## [code]@all[/code], [code]@others[/code], and when the game says, [code]@alive[/code], [code]@dead[/code] and
+## [code]@team:<name>[/code]. A player the caller cannot outrank is skipped from a group and counted.
 ##
-## [b]A bare command acts on the caller.[/b] [code]!noclip[/code] with no name is how every
-## admin has typed it for twenty years, so an empty target and [code]@me[/code] are the
-## caller — and acting on yourself is never refused for immunity, which GameSpice Server's own
-## [code]resolve_target[/code] would do, because everybody has equal immunity to themselves.
+## [b]A bare command acts on the caller.[/b] An empty target and [code]@me[/code] are the caller, never
+## refused for immunity (GameSpice Server's [code]resolve_target[/code] would: equals cannot act on equals).
 ##
-## [b]Every command is registered whether or not this game supports it.[/b] A
-## [code]!noclip[/code] in a 2D lobby answers with the game's reason, from
-## [member GSModTools.unsupported_reasons]; a command that did not exist would answer
-## "unknown command", which is a worse sentence about a better-defined situation.
+## [b]Every command is registered whether or not this game supports it.[/b] An unsupported one answers
+## with the game's reason ([member GSModTools.unsupported_reasons]), not "unknown command".
 
 const CHANNEL := "moderation.commands"
+const GSModToolWeapons := preload("gs_mod_tool_weapons.gd")
 
 ## The permission names this file hands the console. Spelled out rather than read off
 ## GameSpice Server's `GSAdminFlags`, which this addon may not name; the strings are the same.
@@ -47,12 +38,7 @@ const FLAG_GENERIC := "generic"
 
 ## role -> [default name, usage, description, flag, minimum arguments].
 ##
-## [b]Why the split between the flags is where it is.[/b] `slay` is handling a PERSON —
-## stopping a griefer, removing somebody from a spot, a name that should not be on a
-## scoreboard — and is what a moderator needs. `cheats` is changing the GAME — flying,
-## immortality, a weapon out of nowhere — and a community that trusts somebody to freeze a
-## griefer has not thereby trusted them to give themselves a rocket launcher. `teleport` is
-## separate because moving players is the power that looks most like cheating from outside.
+## `slay` handles a PERSON, `cheats` changes the GAME (a separate trust), `teleport` looks like cheating.
 const COMMANDS := {
 	"noclip": ["noclip", "[player] [on|off]", "Fly through walls, or stop", FLAG_CHEATS, 0],
 	"god": ["god", "[player] [on|off]", "Take no damage, or stop", FLAG_CHEATS, 0],
@@ -69,7 +55,9 @@ const COMMANDS := {
 	"hp": ["hp", "<player> <health>", "Set a player's health", FLAG_CHEATS, 2],
 	"speed": ["speed", "<player> <multiplier>", "Scale how fast a player moves; 1 is normal", FLAG_CHEATS, 2],
 	"gravity": ["gravity", "<player> <multiplier>", "Scale a player's gravity; 1 is normal", FLAG_CHEATS, 2],
-	"give": ["give", "<player> <item>", "Give a player something", FLAG_CHEATS, 2],
+	"give": ["give", "<weapon> [attachment...]", "Give yourself a weapon", FLAG_CHEATS, 1],
+	"give_to": ["give_to", "<player> <weapon> [attachment...]", "Give a player a weapon", FLAG_CHEATS, 2],
+	"list_weapons": ["list_weapons", "", "List every weapon and its codename", "", 0],
 	"strip": ["strip", "<player>", "Take a player's weapons away", FLAG_CHEATS, 1],
 	"bring": ["bring", "<player>", "Bring a player to you", FLAG_TELEPORT, 1],
 	"goto": ["goto", "<player>", "Go to a player", FLAG_TELEPORT, 1],
@@ -111,7 +99,7 @@ const SELF_NEEDS_CHEATS: Array[String] = ["respawn", "slap", "send", "return"]
 const DONE := {
 	"freeze": "frozen", "unfreeze": "unfrozen", "slay": "slain", "slap": "slapped",
 	"respawn": "respawned", "rename": "renamed", "burn": "set on fire", "hp": "healed",
-	"speed": "sped up", "gravity": "given new gravity", "give": "given", "strip": "stripped",
+	"speed": "sped up", "gravity": "given new gravity", "give": "given", "give_to": "given", "strip": "stripped",
 	"bring": "brought", "goto": "visited", "send": "sent", "return": "returned",
 }
 
@@ -154,9 +142,12 @@ var alive_fn: Callable = Callable()
 ## `func(id: StringName) -> String`, a team's name or number. Enables `@team:<name>`.
 var team_fn: Callable = Callable()
 
-## `func() -> PackedStringArray`, what `give` can hand out, for completion and for its
-## usage line.
+## Weapon and attachment codenames, and `func(codename) -> String` shown names. No [member attachments_fn]:
+## `give` refuses attachments. A game gives nothing when one of its `attachments` does not fit.
 var items_fn: Callable = Callable()
+var item_name_fn: Callable = Callable()
+var attachments_fn: Callable = Callable()
+var attachment_name_fn: Callable = Callable()
 
 ## Names actually registered, for a host that has to remove them again.
 var registered: PackedStringArray = PackedStringArray()
@@ -286,6 +277,10 @@ func _run(role: String, ctx: Object) -> void:
 		_status(ctx, args)
 		return
 
+	if role == "list_weapons":
+		GSModToolWeapons.reply_list(self, ctx)
+		return
+
 	var target_text := args[0] if args.size() > 0 else ""
 	var rest := Array(args).slice(1)
 
@@ -293,6 +288,14 @@ func _run(role: String, ctx: Object) -> void:
 	if TOGGLE_ROLES.has(role) and args.size() == 1 and _parse_switch(args[0]) != null:
 		target_text = ""
 		rest = [args[0]]
+
+	if role == "give" or role == "give_to":
+		var parsed := GSModToolWeapons.give_words(self, ctx, role, args)
+		if not parsed.ok:
+			_reply(ctx, parsed.error.message)
+			return
+		target_text = "" if role == "give" else target_text
+		rest = parsed.value
 
 	var targets := _targets(ctx, target_text)
 
@@ -306,7 +309,6 @@ func _run(role: String, ctx: Object) -> void:
 	var skipped: int = targets.value["skipped"]
 	var actor := _actor_id(ctx)
 	var actor_level := _actor_immunity(ctx)
-
 	var done := PackedStringArray()
 	var failures := PackedStringArray()
 	# Toggle typed without on|off: what each target ended up as.
@@ -347,7 +349,6 @@ func _run(role: String, ctx: Object) -> void:
 
 	var switch_word := _switch_word(ended_on)
 	var said := _said_args(rest, applied)
-
 	_report(role, ctx, done, failures, skipped, rest, switch_word, said)
 
 
@@ -436,10 +437,10 @@ func _apply(
 			return await tools.perform(
 				actor, id, action, {"scale": str(rest[0]).to_float()}, actor_level
 			)
-		"give":
-			return await tools.perform(
-				actor, id, GSModTools.ACTION_GIVE, {"item": " ".join(rest)}, actor_level
-			)
+		"give", "give_to":
+			return await tools.perform(actor, id, GSModTools.ACTION_GIVE, {
+				"item": str(rest[0]), "attachments": PackedStringArray(rest.slice(1)),
+			}, actor_level)
 		"strip":
 			return await tools.perform(actor, id, GSModTools.ACTION_STRIP, {}, actor_level)
 		"bring":
@@ -469,7 +470,8 @@ func _after(
 		var applied: Variant = result.value
 		session.set("display_name", str(applied) if applied is String and str(applied) != "" else wanted)
 
-	if not notify_target:
+	# Nobody needs telling what they just gave themselves.
+	if not notify_target or (role == "give" and session == _ctx.get("session")):
 		return
 
 	var chat: Variant = server.get("chat")
@@ -529,8 +531,8 @@ func _summary(role: String, rest: Array, switch_word: String = "") -> String:
 			return "set to %s health" % str(rest[0])
 		"speed", "gravity":
 			return "set to %s× %s" % [str(rest[0]), role]
-		"give":
-			return "given %s" % " ".join(rest)
+		"give", "give_to":
+			return GSModToolWeapons.summary(rest)
 		"rename":
 			return "renamed to %s" % " ".join(rest)
 		"slap":
@@ -583,7 +585,7 @@ func _status(ctx: Object, args: PackedStringArray) -> void:
 
 # --- Targets -----------------------------------------------------------------
 
-## A player named as a place, with no immunity asked: exactly one match, or a refusal.
+## A player named as a place, no immunity asked: exactly one match, or a refusal.
 func _destination(ctx: Object, text: String) -> GSResult:
 	if text.strip_edges() == "":
 		return GSResult.fail(GSError.CODE_INVALID, "Send them to whom?")
@@ -599,8 +601,7 @@ func _destination(ctx: Object, text: String) -> GSResult:
 	return _single(ctx, text)
 
 
-## The subject a tool id is filed under: the moderation manager's own peer mapping, found
-## through the session that id belongs to. The id itself when either is missing.
+## The subject a tool id is filed under (the manager's peer mapping of its session), else the id.
 func _subject_of(id: StringName) -> String:
 	var manager: Object = tools.manager
 	if manager == null or not manager.has_method("subject_for_peer"):
@@ -699,8 +700,7 @@ func _group(ctx: Object, selector: String) -> GSResult:
 				if str(team_fn.call(_id_of(session as Object))).to_lower() == wanted:
 					picked.append(session)
 
-	# Immunity as resolve_target applies it, but skipped rather than refused: "@all" must
-	# still act on everybody else.
+	# Immunity as resolve_target applies it, but skipped, not refused: "@all" still acts on the rest.
 	var allowed: Array = []
 	var skipped := 0
 
@@ -717,14 +717,14 @@ func _group(ctx: Object, selector: String) -> GSResult:
 
 func _completer_for(role: String) -> Callable:
 	return func(partial: String, index: int) -> PackedStringArray:
+		if role == "list_weapons" or (role == "give" or role == "give_to" and index > 0):
+			return GSModToolWeapons.complete(self, role, partial, index)
 		if index == 0 and role != "modtools":
 			return GSModToolCompletion.players(server, alive_fn, partial, true)
 		if index == 0:
 			return GSModToolCompletion.players(server, alive_fn, partial, false)
 		if index == 1 and role == "send":
 			return GSModToolCompletion.players(server, alive_fn, partial, false)
-		if index == 1 and role == "give" and items_fn.is_valid():
-			return GSModToolCompletion.from_list(items_fn.call(), partial)
 		if index == 1 and TOGGLE_ROLES.has(role):
 			return GSModToolCompletion.from_list(PackedStringArray(["on", "off"]), partial)
 		return PackedStringArray()
@@ -748,8 +748,7 @@ func _actor_id(ctx: Object) -> StringName:
 	return &"console"
 
 
-## The caller's immunity as the console knows it. Root, and the local console, outrank
-## everybody; GameSpice Server's `outranks` says the same thing about the same context.
+## The caller's immunity. Root and the local console outrank everybody, as GameSpice Server's `outranks` says.
 func _actor_immunity(ctx: Object) -> int:
 	if ctx.has_method("has_permission") and bool(ctx.call("has_permission", "root")):
 		return 100

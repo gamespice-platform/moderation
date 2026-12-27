@@ -18,7 +18,7 @@ extends "res://examples/moderation_selftest_mid.gd"
 ## client and none of them erroring.
 
 
-const CHECKS := 289
+const CHECKS := 297
 
 
 func _ready() -> void:
@@ -491,34 +491,6 @@ func _abilities_respawn(tools: GSModTools, world: FakeWorld) -> void:
 
 # --- The commands, against a console that is not GameSpice Server's --------------
 
-class FakeSession extends RefCounted:
-	var userid := 0
-	var display_name := ""
-	var immunity := 0
-
-	func _init(p_id: int, p_name: String, p_immunity: int = 0) -> void:
-		userid = p_id
-		display_name = p_name
-		immunity = p_immunity
-
-
-class FakeCommand extends RefCounted:
-	var name := ""
-	var handler: Callable
-	var permission := ""
-	var chat := false
-	var completer: Callable
-
-	func with_usage(_u: String) -> FakeCommand: return self
-	func with_args(_a: int, _b: int = -1) -> FakeCommand: return self
-	func with_chat(_c: bool = true) -> FakeCommand:
-		chat = true
-		return self
-	func with_completer(c: Callable) -> FakeCommand:
-		completer = c
-		return self
-
-
 class FakeConsole extends RefCounted:
 	var commands := {}
 
@@ -535,24 +507,6 @@ class FakeConsole extends RefCounted:
 
 	func unregister_command(n: String) -> void:
 		commands.erase(n)
-
-
-class FakeChat extends RefCounted:
-	var told: Array = []
-	var announced := PackedStringArray()
-
-	func send_system_to(session: Object, text: String) -> void:
-		told.append([session, text])
-
-	func announce_action(text: String) -> void:
-		announced.append(text)
-
-
-class FakeAudit extends RefCounted:
-	var entries: Array = []
-
-	func record(action: String, actor: String, target: String = "", details: Dictionary = {}) -> void:
-		entries.append([action, actor, target, details])
 
 
 class FakeServer extends RefCounted:
@@ -681,6 +635,8 @@ func _test_mod_commands() -> void:
 	_check(offered.has("@all") and offered.has("Bob") and offered.has("@alive"),
 		"completion offers the selectors and the players", ", ".join(offered))
 
+	await _commands_weapons(console, admin, world, tools, commands)
+
 	commands.unbind(console)
 	_check(not console.commands.has("slay") and console.commands.has("respawn"),
 		"unbind removes its own commands and leaves the game's")
@@ -688,6 +644,42 @@ func _test_mod_commands() -> void:
 	tools.queue_free()
 	await get_tree().process_frame
 	_done()
+
+
+func _commands_weapons(console: FakeConsole, admin: FakeSession, world: FakeWorld, tools: GSModTools, commands: GSModToolCommands) -> void:
+	tools.unsupported_reasons.erase(GSModTools.ACTION_GIVE)
+	tools.handlers[GSModTools.ACTION_GIVE] = world.handler(GSModTools.ACTION_GIVE)
+	commands.items_fn = func() -> PackedStringArray: return PackedStringArray(["ak47", "awp"])
+	commands.item_name_fn = func(id: String) -> String: return "AK-47" if id == "ak47" else "Sniper"
+
+	var _mine := await _run_command(console, "give ak47", admin, 50, true)
+	var call := world.last(GSModTools.ACTION_GIVE)
+	_check(call.size() == 3 and call[1] == &"1" and call[2]["item"] == "ak47", "give gives the caller")
+
+	var _theirs := await _run_command(console, "give_to Bob AK-47", admin, 50, true)
+	call = world.last(GSModTools.ACTION_GIVE)
+	_check(call[1] == &"2" and call[2]["item"] == "ak47", "give_to takes a player and a shown name")
+
+	world.calls.clear()
+	var refused := await _run_command(console, "give awp scope", admin, 50, true)
+	_check(world.calls.is_empty() and " ".join(refused.output).contains("no weapon attachments"),
+		"an attachment a game cannot fit gives nothing", " / ".join(refused.output))
+
+	commands.attachments_fn = func() -> PackedStringArray: return PackedStringArray(["scope"])
+	var _fitted := await _run_command(console, "give awp scope", admin, 50, true)
+	call = world.last(GSModTools.ACTION_GIVE)
+	_check(call[2]["attachments"] == PackedStringArray(["scope"]), "attachments reach the handler")
+
+	var nobody := await _run_command(console, "give ak47", null, 100, true)
+	_check(" ".join(nobody.output).contains("give_to"), "a console with no body is sent to give_to")
+
+	var listed := await _run_command(console, "list_weapons", admin, 0)
+	_check(" ".join(listed.output).contains("ak47 - AK-47"), "list_weapons lists codenames and names",
+		" / ".join(listed.output))
+
+	var complete: Callable = console.commands["give"].completer
+	_check(complete.call("ak", 0) == PackedStringArray(["ak47"]), "give completes a codename")
+	_check(complete.call("zzz", 0).size() == 2, "and offers the whole list when nothing matches")
 
 
 func _commands_selectors(console: FakeConsole, admin: FakeSession, world: FakeWorld, commands: GSModToolCommands) -> void:
@@ -716,7 +708,7 @@ func _commands_selectors(console: FakeConsole, admin: FakeSession, world: FakeWo
 
 
 func _commands_refusals(console: FakeConsole, admin: FakeSession, world: FakeWorld) -> void:
-	var give := await _run_command(console, "give Bob rifle", admin, 50)
+	var give := await _run_command(console, "give_to Bob rifle", admin, 50)
 	_check(" ".join(give.output).contains("nothing to give"),
 		"an unsupported ability answers with the game's reason", " / ".join(give.output))
 

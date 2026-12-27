@@ -723,3 +723,49 @@ func _restarted_shared(
 	manager.store = store
 	manager.register_mute_source = false
 	return manager
+
+
+class FakeSession extends RefCounted:
+	var userid := 0
+	var display_name := ""
+	var immunity := 0
+
+	func _init(p_id: int, p_name: String, p_immunity: int = 0) -> void:
+		userid = p_id
+		display_name = p_name
+		immunity = p_immunity
+
+
+class FakeCommand extends RefCounted:
+	var name := ""
+	var handler: Callable
+	var permission := ""
+	var chat := false
+	var completer: Callable
+
+	func with_usage(_u: String) -> FakeCommand: return self
+	func with_args(_a: int, _b: int = -1) -> FakeCommand: return self
+	func with_chat(_c: bool = true) -> FakeCommand:
+		chat = true
+		return self
+	func with_completer(c: Callable) -> FakeCommand:
+		completer = c
+		return self
+
+
+class FakeChat extends RefCounted:
+	var told: Array = []
+	var announced := PackedStringArray()
+
+	func send_system_to(session: Object, text: String) -> void:
+		told.append([session, text])
+
+	func announce_action(text: String) -> void:
+		announced.append(text)
+
+
+class FakeAudit extends RefCounted:
+	var entries: Array = []
+
+	func record(action: String, actor: String, target: String = "", details: Dictionary = {}) -> void:
+		entries.append([action, actor, target, details])
