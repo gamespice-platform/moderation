@@ -1,3 +1,5 @@
+<p align="right"><a href="README.md">← Back to docs</a></p>
+
 # History
 
 Bugs worth recognising if they come back. All parsed clean and none errored. The rule each left is in [records.md](records.md), [storage.md](storage.md) or [mod-tools.md](mod-tools.md).

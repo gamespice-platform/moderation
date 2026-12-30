@@ -1,3 +1,5 @@
+<p align="right"><a href="README.md">← Back to docs</a></p>
+
 # Punishments as records
 
 ## Why this exists next to GameSpice Server, which already bans

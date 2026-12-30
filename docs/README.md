@@ -1,3 +1,5 @@
+<p align="right"><a href="../README.md">← Back to README</a></p>
+
 # GameSpice Moderation docs
 
 The reasoning behind moderation records, one subject per file. [CLAUDE.md](../CLAUDE.md) has the short rules; these say why.

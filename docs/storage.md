@@ -1,3 +1,5 @@
+<p align="right"><a href="README.md">← Back to docs</a></p>
+
 # Storage
 
 ## The store is what makes it a community's list rather than a machine's

@@ -121,6 +121,13 @@ Games that vendor this addon:
 
 The whole collection is at [zeesgames.com](https://zeesgames.com).
 
+## Documentation
+
+- [`docs/history.md`](docs/history.md): The bugs, and how each looked.
+- [`docs/mod-tools.md`](docs/mod-tools.md): GSModTools (moving people, the handler table) and GSModToolCommands.
+- [`docs/records.md`](docs/records.md): Why this exists beside GameSpice Server, the punishment record, expiry, subjects and addresses, gs_ban_source, the GameSpice Voice join, immunity,...
+- [`docs/storage.md`](docs/storage.md): Store rules, the SQL store on GameSpice SQL, the REST store, the two SQL suites.
+
 ## Status
 
 GameSpice is still a big work in progress and in active development. A lot of it works, but it is not ready yet.
