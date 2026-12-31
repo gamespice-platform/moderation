@@ -2,6 +2,8 @@
 
 Bans, kicks, chat gags, voice mutes and warnings as one durable record that survives a reconnect, with pluggable storage so several servers can share one list. Also the live tools a moderator uses on a player: teleporting, freezing, noclip and so on.
 
+Requires Godot 4.7+.
+
 gs-moderation is a [GameSpice](https://gamespice.net) addon. It is MIT licensed, built with Claude Code and covered by a headless suite (`examples/moderation_selftest.tscn`). The games in [Zee's Games](https://zeesgames.com) are built on the GameSpice addons and run on live servers, where it holds the bans and mutes.
 
 ## Install
