@@ -1,6 +1,6 @@
 @tool
 class_name GSPunishmentSubject
-extends RefCounted
+extends GSSimPunishmentSubject
 
 ## How a [GSPunishment]'s subject is spelled, so two servers spell it the same way.
 ##
@@ -35,68 +35,5 @@ const PREFIX_IP := "ip:"
 const NEVER_BANNABLE := ["127.0.0.1", "::1", "localhost"]
 
 
-## The subject for a durable person id.
-static func for_uid(uid: String) -> String:
-	var value := uid.strip_edges()
-
-	if value == "":
-		return ""
-
-	if value.begins_with(PREFIX_UID) or value.begins_with(PREFIX_IP):
-		return value
-
-	return PREFIX_UID + value
-
-
-## The subject for a network address, with any port and any URL decoration removed.
-static func for_address(address: String) -> String:
-	var host := normalise_address(address)
-
-	if host == "":
-		return ""
-
-	return PREFIX_IP + host
-
-
 ## Strips a scheme, a path and a port, and returns the bare host.
 ##
-## Peer addresses arrive with ports attached and in varying IPv6 forms, so without this a
-## punishment against [code]1.2.3.4[/code] would not match the [code]1.2.3.4:51234[/code]
-## a transport reports. [GSTransport] already knows how to take an address apart,
-## including the bracketed IPv6 case, so this does not learn it a second time.
-static func normalise_address(address: String) -> String:
-	var raw := address.strip_edges()
-
-	if raw == "":
-		return ""
-
-	if raw.begins_with(PREFIX_IP):
-		raw = raw.substr(PREFIX_IP.length())
-
-	var parts := GSTransport.normalise_address(raw, 0)
-	var host := str(parts["host"])
-
-	return (host if host != "" else raw).to_lower()
-
-
-static func is_address(subject: String) -> bool:
-	return subject.begins_with(PREFIX_IP)
-
-
-static func is_uid(subject: String) -> bool:
-	return subject.begins_with(PREFIX_UID)
-
-
-## Whether an address may be punished at all.
-static func is_bannable_address(address: String) -> bool:
-	var host := normalise_address(address)
-	return host != "" and host != "unknown" and not NEVER_BANNABLE.has(host)
-
-
-## A short label for a listing: the kind of subject and the value.
-static func describe(subject: String) -> String:
-	if is_address(subject):
-		return "address %s" % subject.substr(PREFIX_IP.length())
-	if is_uid(subject):
-		return "account %s" % subject.substr(PREFIX_UID.length())
-	return subject

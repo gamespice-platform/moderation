@@ -1,6 +1,6 @@
 @tool
 class_name GSPunishmentStore
-extends RefCounted
+extends GSSimPunishmentStore
 
 ## Where punishments live.
 ##

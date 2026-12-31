@@ -125,15 +125,11 @@ func load_all() -> GSResult:
 
 
 func put(punishment: GSPunishment) -> GSResult:
-	if punishment == null:
-		return GSResult.fail(GSError.CODE_INVALID, "No punishment to store.")
+	return _put_file(punishment) as GSResult
 
-	var valid := punishment.validate()
-	if not valid.ok:
-		return valid
 
-	_records[punishment.id] = punishment
-	return _flush()
+func _log_unreadable(copy: String) -> void:
+	GSLog.warn(CHANNEL, "kept a copy of the moderation file before writing over it", {"copy": copy})
 
 
 func remove(id: String) -> GSResult:
@@ -143,56 +139,6 @@ func remove(id: String) -> GSResult:
 		)
 	_records.erase(id)
 	return _flush()
-
-
-## Keeps a copy of a file the read could not take in, before it is written over.
-func _set_aside() -> GSResult:
-	if not _unread:
-		return GSResult.success(true)
-
-	var copy := "%s.unreadable-%d" % [path, int(Time.get_unix_time_from_system())]  # perf-lint: allow all once after a bad read
-	var error := DirAccess.copy_absolute(path, copy)
-
-	if error != OK:
-		return GSResult.fail(
-			GSError.CODE_IO,
-			"Refusing to write over a moderation file that could not be read or copied.",
-			error_string(error)
-		)
-
-	_unread = false
-	GSLog.warn(CHANNEL, "kept a copy of the moderation file before writing over it", {"copy": copy})  # perf-lint: allow all once after a bad read
-	return GSResult.success(true)
-
-
-func _flush() -> GSResult:
-	var kept := _set_aside()
-	if not kept.ok:
-		return kept
-
-	var entries: Array = []
-
-	for key in _records.keys():
-		entries.append((_records[key] as GSPunishment).to_dictionary())
-
-	var document := {
-		"format_version": FORMAT_VERSION,
-		"written_at": int(Time.get_unix_time_from_system()),
-		"punishments": entries,
-	}
-
-	var written := GSPaths.write_text(path, JSON.stringify(document, "  "))
-
-	if not written.ok:
-		return written.wrap("Could not write the moderation file.")
-
-	writes += 1
-
-	# The browser mirrors `user://` into IndexedDB and needs an explicit flush, and a tab
-	# closed before one loses the write. Every write path in this family calls it.
-	GSWeb.sync_filesystem()
-
-	return GSResult.success(_records.size())
 
 
 func count() -> int:

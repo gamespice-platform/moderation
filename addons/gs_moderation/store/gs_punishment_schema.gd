@@ -1,6 +1,6 @@
 @tool
 class_name GSPunishmentSchema
-extends RefCounted
+extends GSSimPunishmentSchema
 
 ## The punishment table, in one place, for every backend that has tables.
 ##
@@ -104,28 +104,6 @@ static func select_by_subject(table: String = DEFAULT_TABLE) -> String:
 
 static func delete_by_id(table: String = DEFAULT_TABLE) -> String:
 	return "DELETE FROM %s WHERE id = ?" % table
-
-
-## A punishment as the bound parameters for an upsert, in [constant COLUMNS] order.
-static func to_row(punishment: GSPunishment) -> Array:
-	return [
-		punishment.id,
-		# The machine token, never the player-facing name. Writing "voice muted" here is
-		# the bug that made every stored mute load back as a warning.
-		GSPunishment.kind_token(punishment.kind),
-		punishment.subject,
-		punishment.reason,
-		punishment.issuer,
-		punishment.issued_at,
-		punishment.expires_at,
-		punishment.scope,
-		punishment.issuer_immunity,
-		1 if punishment.revoked else 0,
-		punishment.revoked_by,
-		punishment.revoked_at,
-		punishment.revoke_reason,
-		"" if punishment.evidence.is_empty() else JSON.stringify(punishment.evidence),
-	]
 
 
 ## A row back into a punishment.

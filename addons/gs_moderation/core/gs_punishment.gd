@@ -1,6 +1,6 @@
 @tool
 class_name GSPunishment
-extends Resource
+extends GSSimPunishment
 
 ## One moderation action against one player, as a record rather than as a flag.
 ##
@@ -106,68 +106,10 @@ static func create(
 
 ## Whether this is in force at [param now].
 ##
-## [b]Expiry is answered on read and never swept on a timer.[/b] A punishment that has
-## expired but not yet been noticed is indistinguishable from one still in force, and the
-## read path is the only place it matters. A sweep additionally means a server that was
-## off overnight comes up enforcing yesterday's mutes until its timer fires.
-func is_active(now: int = 0) -> bool:
-	if revoked:
-		return false
-
-	# A kick is an event, not a state. It happened; it is not still happening.
-	if kind == Kind.KICK or kind == Kind.WARN:
-		return false
-
-	if expires_at == 0:
-		return true
-
-	var at := now if now > 0 else int(Time.get_unix_time_from_system())
-	return at < expires_at
-
-
 ## Whether this record applies on a server running [param server_scope].
 ##
-## Empty on either side means everything: a punishment with no scope applies wherever it
-## is read, and a server with no scope enforces whatever it is given. The second half is
-## the one that matters in practice, because it is the unconfigured case: a community
-## with one server never sets a scope, and a punishment that named one would otherwise be
-## invisible to the only server there is.
-func applies_to(server_scope: String) -> bool:
-	return scope == "" or server_scope == "" or scope == server_scope
-
-
-## Seconds left, or -1 for indefinite, or 0 for expired.
-func remaining(now: int = 0) -> int:
-	if expires_at == 0:
-		return -1
-	var at := now if now > 0 else int(Time.get_unix_time_from_system())
-	return maxi(0, expires_at - at)
-
-
-func is_permanent() -> bool:
-	return expires_at == 0
-
-
 ## What a player is told. Never names the issuer.
 ##
-## [b]Deliberate.[/b] Telling a player which moderator muted them is how a moderator gets
-## harassed, and it is information the player does not need in order to appeal through
-## whatever channel the community actually uses.
-func player_message() -> String:
-	var what := kind_name(kind)
-	var reason_text := reason if reason != "" else "no reason given"
-
-	if is_permanent():
-		return "You are %s: %s" % [what, reason_text]
-
-	var left := remaining()
-
-	if left <= 0:
-		return "You are %s: %s" % [what, reason_text]
-
-	return "You are %s for %s: %s" % [what, format_duration(left), reason_text]
-
-
 ## The machine-readable token a record is stored under.
 ##
 ## [b]Separate from [method kind_name], and that separation is a bug this suite
@@ -178,126 +120,8 @@ func player_message() -> String:
 ## was read again. Which is to say: the one thing the addon is for, persisting a mute
 ## across a reconnect, was the thing that did not work, and nothing errored.
 ##
-## The two ends of a serialisation are exactly as capable of never meeting as the two
-## ends of a wire, and this family has been caught by both.
-static func kind_token(k: Kind) -> String:
-	match k:
-		Kind.BAN: return "ban"
-		Kind.KICK: return "kick"
-		Kind.VOICE_MUTE: return "voice_mute"
-		Kind.GAG: return "gag"
-		Kind.WARN: return "warn"
-	return "warn"
-
-
-## What a player is shown. Never used as a storage key; see [method kind_token].
-static func kind_name(k: Kind) -> String:
-	match k:
-		Kind.BAN: return "banned"
-		Kind.KICK: return "kicked"
-		Kind.VOICE_MUTE: return "voice muted"
-		Kind.GAG: return "gagged"
-		Kind.WARN: return "warned"
-	return "punished"
-
-
-static func kind_from_name(name: String) -> Kind:
-	match name.strip_edges().to_lower():
-		"ban", "banned": return Kind.BAN
-		"kick", "kicked": return Kind.KICK
-		"mute", "voice_mute", "voice": return Kind.VOICE_MUTE
-		"gag", "gagged", "chat": return Kind.GAG
-		_: return Kind.WARN
-
-
-## Human duration, for a console listing and for the player message.
-static func format_duration(seconds: int) -> String:
-	if seconds <= 0:
-		return "0s"
-	if seconds < 60:
-		return "%ds" % seconds
-	if seconds < 3600:
-		return "%dm" % int(seconds / 60)
-	if seconds < 86400:
-		return "%dh %dm" % [int(seconds / 3600), int((seconds % 3600) / 60)]
-	return "%dd %dh" % [int(seconds / 86400), int((seconds % 86400) / 3600)]
-
-
-func validate() -> GSResult:
-	if subject.strip_edges() == "":
-		return GSResult.fail(
-			GSError.CODE_INVALID, "A punishment needs somebody to be against."
-		)
-
-	if id.strip_edges() == "":
-		return GSResult.fail(GSError.CODE_INVALID, "A punishment needs an id.")
-
-	if expires_at != 0 and expires_at <= issued_at:
-		return GSResult.fail(
-			GSError.CODE_INVALID,
-			"A punishment that expires before it was issued enforces nothing.",
-			"issued %d, expires %d" % [issued_at, expires_at]
-		)
-
-	return GSResult.success(true)
-
-
-func to_dictionary() -> Dictionary:
-	var out := {
-		"id": id,
-		"kind": kind_token(kind),
-		"subject": subject,
-		"reason": reason,
-		"issuer": issuer,
-		"issued_at": issued_at,
-		"expires_at": expires_at,
-	}
-
-	# Sparse, because a moderation file on a community server is a file a person opens
-	# in a text editor when something has gone wrong.
-	if scope != "":
-		out["scope"] = scope
-	if issuer_immunity != 0:
-		out["issuer_immunity"] = issuer_immunity
-	if revoked:
-		out["revoked"] = true
-		out["revoked_by"] = revoked_by
-		out["revoked_at"] = revoked_at
-		if revoke_reason != "":
-			out["revoke_reason"] = revoke_reason
-	if not evidence.is_empty():
-		# Duplicated, not handed out. A Dictionary is a reference in GDScript, and this
-		# family has already shipped that bug three times: every scoped leaderboard and
-		# the template it came from were one object.
-		out["evidence"] = evidence.duplicate(true)
-
-	return out
-
-
 static func from_dictionary(data: Dictionary) -> GSPunishment:
-	var punishment := GSPunishment.new()
-
-	punishment.id = str(data.get("id", ""))
-	punishment.kind = kind_from_name(str(data.get("kind", "warn")))
-	punishment.subject = str(data.get("subject", ""))
-	punishment.reason = str(data.get("reason", ""))
-	punishment.issuer = str(data.get("issuer", ""))
-	punishment.issued_at = int(data.get("issued_at", 0))
-	punishment.expires_at = int(data.get("expires_at", 0))
-	punishment.scope = str(data.get("scope", ""))
-	punishment.issuer_immunity = int(data.get("issuer_immunity", 0))
-	punishment.revoked = bool(data.get("revoked", false))
-	punishment.revoked_by = str(data.get("revoked_by", ""))
-	punishment.revoked_at = int(data.get("revoked_at", 0))
-	punishment.revoke_reason = str(data.get("revoke_reason", ""))
-
-	var evidence_value: Variant = data.get("evidence", {})
-	punishment.evidence = (
-		(evidence_value as Dictionary).duplicate(true)
-		if evidence_value is Dictionary else {}
-	)
-
-	return punishment
+	return decode(data) as GSPunishment
 
 
 func describe() -> Dictionary:

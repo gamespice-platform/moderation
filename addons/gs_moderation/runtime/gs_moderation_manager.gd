@@ -1,6 +1,6 @@
 @tool
 class_name GSModerationManager
-extends Node
+extends GSSimModerationManager
 
 ## Issues, revokes and answers questions about punishments.
 ##
@@ -122,6 +122,7 @@ var viewer_permission_fn: Callable = Callable()
 
 ## id -> GSPunishment, everything known.
 var _records: Dictionary = {}
+var _empty_records: Array[GSPunishment] = []
 ## subject -> Array[String] of ids, so a lookup does not walk every record.
 var _by_subject: Dictionary = {}
 
@@ -202,25 +203,6 @@ func load_all() -> GSResult:
 	return GSResult.success(_records.size())
 
 
-func _index(punishment: GSPunishment) -> void:
-	_records[punishment.id] = punishment
-
-	if not _by_subject.has(punishment.subject):
-		_by_subject[punishment.subject] = PackedStringArray()
-
-	var ids: PackedStringArray = _by_subject[punishment.subject]
-	if not ids.has(punishment.id):
-		ids.append(punishment.id)
-		_by_subject[punishment.subject] = ids
-
-
-## Indexes what this server just changed, and keeps it through a load already under way.
-func _index_change(punishment: GSPunishment) -> void:
-	_index(punishment)
-	if _loading > 0:
-		_changed_while_loading[punishment.id] = punishment
-
-
 # --- Issuing ---------------------------------------------------------------
 
 ## Records a punishment and persists it before it takes effect here.
@@ -237,48 +219,10 @@ func issue(
 	issuer_immunity: int = 0,
 	evidence: Dictionary = {}
 ) -> GSResult:
-	if subject.strip_edges() == "":
-		return GSResult.fail(
-			GSError.CODE_INVALID, "A punishment needs somebody to be against."
-		)
-
-	if GSPunishmentSubject.is_address(subject) \
-		and not GSPunishmentSubject.is_bannable_address(subject):
-		# Loopback locks the operator out of their own listen server, and an address the
-		# transport could not report is every client at once. Both are a mistyped
-		# argument far more often than they are a decision.
-		return GSResult.fail(
-			GSError.CODE_INVALID,
-			"That address cannot be punished.",
-			GSPunishmentSubject.describe(subject)
-		)
-
-	if max_duration_sec > 0 and (duration_sec <= 0 or duration_sec > max_duration_sec):
-		return GSResult.fail(
-			GSError.CODE_FORBIDDEN,
-			"That is longer than this server allows.",
-			"asked for %s, limit is %s" % [
-				"permanent" if duration_sec <= 0
-					else GSPunishment.format_duration(duration_sec),
-				GSPunishment.format_duration(max_duration_sec)
-			]
-		)
-
-	var blocking := _immunity_blocking(subject, issuer_immunity)
-	if blocking != null:
-		return GSResult.fail(
-			GSError.CODE_FORBIDDEN,
-			"That player is protected by a higher immunity.",
-			"theirs %d, yours %d" % [blocking.issuer_immunity, issuer_immunity]
-		)
-
-	var punishment := GSPunishment.create(
-		kind, subject, reason, issuer, duration_sec, server_scope
-	)
-	punishment.issuer_immunity = issuer_immunity
-	# Before the store sees it. Set afterwards, a SQL or REST store never persisted it and
-	# the file store only did on the next unrelated write.
-	punishment.evidence = evidence.duplicate(true)
+	var prepared: GSResult = _prepare_issue(kind, subject, reason, issuer, duration_sec, issuer_immunity, evidence)
+	if not prepared.ok:
+		return prepared
+	var punishment: GSPunishment = prepared.value
 
 	if store != null and store.is_writable():
 		var stored: GSResult = await store.put(punishment)
@@ -293,8 +237,7 @@ func issue(
 			"issued centrally; this server enforces rather than adds"
 		)
 
-	_index_change(punishment)
-	punished.emit(punishment)
+	_install_issue(punishment)
 
 	GSLog.info(CHANNEL, "punished", {
 		"kind": GSPunishment.kind_name(kind),
@@ -394,42 +337,7 @@ func revoke_all(
 
 # --- Asking ----------------------------------------------------------------
 
-## Every punishment against a subject that is in force here, expired ones removed.
-func active_for(subject: String) -> Array[GSPunishment]:
-	var out: Array[GSPunishment] = []
-	var ids: Variant = _by_subject.get(subject)
-
-	if ids == null:
-		return out
-
-	var now := int(Time.get_unix_time_from_system())
-
-	for id in (ids as PackedStringArray):
-		var punishment: GSPunishment = _records.get(id)
-		if punishment == null:
-			continue
-		if not punishment.applies_to(server_scope):
-			continue
-		if punishment.is_active(now):
-			out.append(punishment)
-		elif not punishment.revoked and punishment.expires_at > 0 \
-			and now >= punishment.expires_at:
-			# Noticed on read rather than swept on a timer. A server that was off
-			# overnight would otherwise come up enforcing yesterday's mutes until its
-			# sweep fired.
-			_announce_expired(punishment)
-
-	return out
-
-
 # A voice router reads this ~50 times a second per speaker; a listener is told once.
-func _announce_expired(punishment: GSPunishment) -> void:
-	if _announced_expired.get(punishment.id) == punishment.expires_at:
-		return
-	_announced_expired[punishment.id] = punishment.expires_at
-	expired.emit(punishment)
-
-
 ## Everything ever recorded against a subject, newest first. The history is the point.
 func history_for(subject: String) -> Array[GSPunishment]:
 	var out: Array[GSPunishment] = []
@@ -448,25 +356,6 @@ func history_for(subject: String) -> Array[GSPunishment]:
 	)
 
 	return out
-
-
-func active_of_kind(subject: String, kind: GSPunishment.Kind) -> GSPunishment:
-	for punishment in active_for(subject):
-		if punishment.kind == kind:
-			return punishment
-	return null
-
-
-func is_banned_key(subject: String) -> bool:
-	return active_of_kind(subject, GSPunishment.Kind.BAN) != null
-
-
-func is_voice_muted_key(subject: String) -> bool:
-	return active_of_kind(subject, GSPunishment.Kind.VOICE_MUTE) != null
-
-
-func is_gagged_key(subject: String) -> bool:
-	return active_of_kind(subject, GSPunishment.Kind.GAG) != null
 
 
 ## Bans an address, with the port and any decoration stripped off it.
@@ -531,109 +420,16 @@ func is_banned_address(address: String) -> bool:
 ## checked after authentication admits the connection, runs the whole handshake and then
 ## drops it, and an address ban exists precisely to avoid doing that work.
 ##
-## Returns a failure carrying the player-facing message, including when a temporary ban
-## lifts. A player who does not know whether they are banned for ten minutes or for ever
-## keeps reconnecting, which is worse for the server than telling them.
-func check_admission(uid: String, address: String) -> GSResult:
-	if address != "":
-		var by_address := _refusal(GSPunishmentSubject.for_address(address))
-		if by_address != null:
-			return _refuse(by_address)
-
-	if uid != "":
-		# Both spellings. This addon cannot know whether a deployment writes bare person
-		# ids or prefixed ones — both are legal subjects and `key_for_peer` returns
-		# whatever the host uses — and checking one spelling enforces nothing for the
-		# other, silently, which is the shape of every expensive bug in this family.
-		var prefixed := GSPunishmentSubject.for_uid(uid)
-
-		var by_uid := _refusal(prefixed)
-		if by_uid != null:
-			return _refuse(by_uid)
-
-		if prefixed != uid:
-			var bare := _refusal(uid)
-			if bare != null:
-				return _refuse(bare)
-
-	return GSResult.success(null)
-
-
-func _refusal(subject: String) -> GSPunishment:
-	if subject == "":
-		return null
-	return active_of_kind(subject, GSPunishment.Kind.BAN)
-
-
-func _refuse(punishment: GSPunishment) -> GSResult:
-	var err := GSError.make(
-		GSError.CODE_FORBIDDEN,
-		punishment.player_message(),
-		"%s, id %s" % [GSPunishmentSubject.describe(punishment.subject), punishment.id]
-	)
-	# The record itself, so a caller can log or report on it without looking it up again.
-	# Never sent to the player: it names the moderator, and that is how a moderator gets
-	# harassed.
-	err.context = punishment.to_dictionary()
-
-	return GSResult.failure(err)
-
-
 
 
 ## Whether a peer may use voice. The method [GSVoiceRouter] duck-types against.
 ##
-## Takes a peer id and maps it through [member key_for_peer], because that is what a
-## transport knows and a punishment is against something durable.
-func is_voice_muted(peer: int) -> bool:
-	return is_voice_muted_key(_subject_for(peer)) or _session_silenced(peer, true)
-
-
-## Whether a peer may use text chat.
-func is_chat_muted(peer: int) -> bool:
-	return is_gagged_key(_subject_for(peer)) or _session_silenced(peer, false)
-
-
-## GameSpice Server's own `mute` and `gag` commands set a flag on the session and write no record here.
-## A router that finds this manager asks nobody else, so without this those commands silence nobody.
-func _session_silenced(peer: int, voice: bool) -> bool:
-	# Untyped on purpose: this addon does not depend on gs-server.
-	var server: Variant = GSRegistry.get_service(SERVER_SERVICE)
-	if server == null:
-		return false
-	var session: Variant = server.session_of(peer)
-	# `is_silenced` first: it is what clears a flag that has run out.
-	if session == null or not session.is_silenced():
-		return false
-	return session.muted if voice else session.gagged
-
-
-## The durable subject a peer's punishments are filed under: [member key_for_peer]'s answer.
-## Public for the live tools, which record against a person rather than a session id.
-func subject_for_peer(peer: int) -> String:
-	return _subject_for(peer)
-
-
-func _subject_for(peer: int) -> String:
-	if key_for_peer.is_valid():
-		return str(key_for_peer.call(peer))
-
-	# [b]Warned once, not on every frame.[/b] A voice router asks this fifty times a
-	# second per speaker, so a log line per call is itself the bug. Once is enough to
-	# find it and quiet enough to leave in.
-	if not _warned_about_mapping:
-		_warned_about_mapping = true
-		GSLog.warn(
-			CHANNEL,
-			"no key_for_peer is set, so punishments are keyed on transport peer ids",
-			{
-				"why": "a peer id is reused within minutes and means nothing after a "
-					+ "disconnect, so a mute keyed on one is against whoever connects "
-					+ "next. Correct for a single-process test and wrong on a server."
-			}
-		)
-
-	return str(peer)
+func _warn_mapping() -> void:
+	GSLog.warn(
+		CHANNEL,
+		"no key_for_peer is set, so punishments are keyed on transport peer ids",
+		{"why": "a peer id is reused within minutes and means nothing after a disconnect"}
+	)
 
 
 # --- Immunity --------------------------------------------------------------
@@ -645,25 +441,8 @@ func viewer_may_moderate() -> bool:
 	return viewer_immunity > 0
 
 
-func _may_act_on(actor_immunity: int, target_immunity: int) -> bool:
-	if actor_immunity > target_immunity:
-		return true
-	return equal_immunity_may_act and actor_immunity == target_immunity
-
-
 ## The active punishment protecting a subject, if their issuer outranks this actor.
 ##
-## Immunity is carried on the record rather than looked up, because the moderator who set
-## it may not be connected, may have been demoted, or may no longer exist. What matters
-## is the rank the decision was made at.
-func _immunity_blocking(subject: String, actor_immunity: int) -> GSPunishment:
-	for punishment in active_for(subject):
-		if punishment.issuer_immunity > 0 \
-			and not _may_act_on(actor_immunity, punishment.issuer_immunity):
-			return punishment
-	return null
-
-
 # --- Reporting -------------------------------------------------------------
 
 func count() -> int:
