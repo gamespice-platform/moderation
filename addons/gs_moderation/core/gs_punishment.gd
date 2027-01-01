@@ -121,7 +121,7 @@ static func create(
 ## across a reconnect, was the thing that did not work, and nothing errored.
 ##
 static func from_dictionary(data: Dictionary) -> GSPunishment:
-	return decode(data) as GSPunishment
+	return GSSimPunishment.decode(data) as GSPunishment
 
 
 func describe() -> Dictionary:
