@@ -373,6 +373,7 @@ func _said_args(rest: Array, applied: Array) -> Array:
 	return rest
 
 
+# hot-script: rules runs per typed command or moderation action. Per-tick work here: WRITE IT IN RUST.
 func _apply(
 	role: String, ctx: Object, actor: StringName, actor_level: int,
 	id: StringName, rest: Array
@@ -461,6 +462,7 @@ func _apply(
 
 
 ## What has to happen outside the tools once an action lands.
+# hot-script: rules runs per typed command or moderation action. Per-tick work here: WRITE IT IN RUST.
 func _after(
 	role: String, _ctx: Object, session: Object, id: StringName, result: GSResult, rest: Array
 ) -> void:

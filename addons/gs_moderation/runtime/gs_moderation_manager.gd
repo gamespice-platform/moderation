@@ -210,6 +210,7 @@ func load_all() -> GSResult:
 ## Awaited, and the write happens first: a store that refuses must not leave a punishment
 ## that exists on one server and nowhere else, which is exactly the split-brain a shared
 ## store is bought to avoid.
+# hot-script: rules runs per typed command or moderation action. Per-tick work here: WRITE IT IN RUST.
 func issue(
 	kind: GSPunishment.Kind,
 	subject: String,
@@ -251,6 +252,7 @@ func issue(
 
 
 ## Lifts a punishment early, keeping the record.
+# hot-script: rules runs per typed command or moderation action. Per-tick work here: WRITE IT IN RUST.
 func revoke(
 	id: String, by: String = "console", reason: String = "", by_immunity: int = 0
 ) -> GSResult:
@@ -310,6 +312,7 @@ func revoke(
 
 
 ## Lifts every active punishment of a kind against a subject. What `unmute` calls.
+# hot-script: rules runs per typed command or moderation action. Per-tick work here: WRITE IT IN RUST.
 func revoke_all(
 	subject: String,
 	kind: GSPunishment.Kind,
@@ -366,6 +369,7 @@ func history_for(subject: String) -> Array[GSPunishment]:
 ## the people a server actually has to remove. An address ban catches everybody behind it,
 ## including a household and everybody behind one NAT, and is defeated by a router reboot.
 ## Neither is sufficient alone, which is why both exist.
+# hot-script: rules runs per typed command or moderation action. Per-tick work here: WRITE IT IN RUST.
 func ban_address(
 	address: String,
 	reason: String,
@@ -384,6 +388,7 @@ func ban_address(
 
 
 ## Bans a durable person id, whatever a deployment keys people on.
+# hot-script: rules runs per typed command or moderation action. Per-tick work here: WRITE IT IN RUST.
 func ban_uid(
 	uid: String,
 	reason: String,
@@ -424,6 +429,7 @@ func is_banned_address(address: String) -> bool:
 
 ## Whether a peer may use voice. The method [GSVoiceRouter] duck-types against.
 ##
+# hot-script: rules runs per typed command or moderation action. Per-tick work here: WRITE IT IN RUST.
 func _warn_mapping() -> void:
 	GSLog.warn(
 		CHANNEL,
