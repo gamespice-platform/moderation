@@ -434,15 +434,6 @@ func is_banned_address(address: String) -> bool:
 
 ## Whether a peer may use voice. The method [GSVoiceRouter] duck-types against.
 ##
-# hot-script: rules runs per typed command or moderation action. Per-tick work here: WRITE IT IN RUST.
-func _warn_mapping() -> void:
-	GSLog.warn(
-		CHANNEL,
-		"no key_for_peer is set, so punishments are keyed on transport peer ids",
-		{"why": "a peer id is reused within minutes and means nothing after a disconnect"}
-	)
-
-
 # --- Immunity --------------------------------------------------------------
 
 ## Whether the local viewer holds the permission or the immunity to punish: false until the host sets [member viewer_immunity] or [member viewer_permission_fn].

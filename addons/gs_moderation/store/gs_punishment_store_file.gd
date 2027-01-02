@@ -128,11 +128,6 @@ func put(punishment: GSPunishment) -> GSResult:
 	return _put_file(punishment) as GSResult
 
 
-# hot-script: rules runs on a stored record: load, save or query. Per-tick work here: WRITE IT IN RUST.
-func _log_unreadable(copy: String) -> void:
-	GSLog.warn(CHANNEL, "kept a copy of the moderation file before writing over it", {"copy": copy})
-
-
 func remove(id: String) -> GSResult:
 	if not _records.has(id):
 		return GSResult.fail(
