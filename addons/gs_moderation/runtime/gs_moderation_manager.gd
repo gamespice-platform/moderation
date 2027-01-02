@@ -33,6 +33,10 @@ extends Node
 const CHANNEL := "moderation"
 const SERVICE := &"gs_moderation"
 
+## The immunity an automatic guard issues with. It passes every rank and is recorded as 0, so a
+## moderator or the console can lift what it did.
+const SYSTEM_IMMUNITY := 0x7FFFFFFF
+
 ## The registry name GameSpice Voice's router asks for. Answering it is the integration.
 const MUTE_SERVICE := &"gs_mute_source"
 
@@ -275,7 +279,7 @@ func issue(
 	var punishment := GSPunishment.create(
 		kind, subject, reason, issuer, duration_sec, server_scope
 	)
-	punishment.issuer_immunity = issuer_immunity
+	punishment.issuer_immunity = issuer_immunity if issuer_immunity < SYSTEM_IMMUNITY else 0
 	# Before the store sees it. Set afterwards, a SQL or REST store never persisted it and
 	# the file store only did on the next unrelated write.
 	punishment.evidence = evidence.duplicate(true)
@@ -333,7 +337,8 @@ func revoke(
 	# by a caller at the default of 0, which is every ordinary `unmute` on a server that
 	# has not configured immunity at all. Zero means "no immunity to respect", not "the
 	# highest rank there is".
-	if typed.issuer_immunity > 0 and not _may_act_on(by_immunity, typed.issuer_immunity):
+	var rank := typed.issuer_immunity if typed.issuer_immunity < SYSTEM_IMMUNITY else 0
+	if rank > 0 and not _may_act_on(by_immunity, rank):
 		return GSResult.fail(
 			GSError.CODE_FORBIDDEN,
 			"That was issued by somebody with higher immunity than you.",
@@ -658,8 +663,8 @@ func _may_act_on(actor_immunity: int, target_immunity: int) -> bool:
 ## is the rank the decision was made at.
 func _immunity_blocking(subject: String, actor_immunity: int) -> GSPunishment:
 	for punishment in active_for(subject):
-		if punishment.issuer_immunity > 0 \
-			and not _may_act_on(actor_immunity, punishment.issuer_immunity):
+		var rank := punishment.issuer_immunity if punishment.issuer_immunity < SYSTEM_IMMUNITY else 0
+		if rank > 0 and not _may_act_on(actor_immunity, rank):
 			return punishment
 	return null
 
