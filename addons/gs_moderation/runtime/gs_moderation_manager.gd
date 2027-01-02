@@ -33,6 +33,10 @@ extends GSSimModerationManager
 const CHANNEL := "moderation"
 const SERVICE := &"gs_moderation"
 
+## The immunity an automatic guard issues with. It passes every rank and is recorded as 0, so a
+## moderator or the console can lift what it did.
+const SYSTEM_IMMUNITY := 0x7FFFFFFF
+
 ## The registry name GameSpice Voice's router asks for. Answering it is the integration.
 const MUTE_SERVICE := &"gs_mute_source"
 
@@ -278,7 +282,8 @@ func revoke(
 	# by a caller at the default of 0, which is every ordinary `unmute` on a server that
 	# has not configured immunity at all. Zero means "no immunity to respect", not "the
 	# highest rank there is".
-	if typed.issuer_immunity > 0 and not _may_act_on(by_immunity, typed.issuer_immunity):
+	var rank := typed.issuer_immunity if typed.issuer_immunity < SYSTEM_IMMUNITY else 0
+	if rank > 0 and not _may_act_on(by_immunity, rank):
 		return GSResult.fail(
 			GSError.CODE_FORBIDDEN,
 			"That was issued by somebody with higher immunity than you.",

@@ -297,6 +297,25 @@ func _test_immunity() -> void:
 	)
 	_check(permitted.ok, "unless a community says otherwise")
 
+	# An automatic guard issues with the system value: it passes every rank and leaves none behind.
+	await manager.issue(GSPunishment.Kind.VOICE_MUTE, "uid:12", "staff", "admin:senior", 600, 80)
+	var automatic: GSResult = await manager.issue(
+		GSPunishment.Kind.GAG, "uid:12", "flood", "guard", 600, GSModerationManager.SYSTEM_IMMUNITY
+	)
+	_check(automatic.ok, "the system acts on a subject a moderator punished")
+	var followed: GSResult = await manager.issue(
+		GSPunishment.Kind.GAG, "uid:13", "flood", "guard", 600, GSModerationManager.SYSTEM_IMMUNITY
+	)
+	var over: GSResult = await manager.issue(GSPunishment.Kind.BAN, "uid:13", "more", "console", 600, 100)
+	_check(followed.ok and over.ok, "the console can punish over an automatic punishment")
+	var lifted: GSResult = await manager.revoke((followed.value as GSPunishment).id, "admin:mod", "", 0)
+	_check(lifted.ok, "an automatic punishment can be lifted")
+
+	# Records stored with the system value read the same way.
+	(over.value as GSPunishment).issuer_immunity = GSModerationManager.SYSTEM_IMMUNITY
+	var old: GSResult = await manager.revoke((over.value as GSPunishment).id, "console", "", 100)
+	_check(old.ok, "a stored system record can be lifted")
+
 	# The scoreboard row menu asks the registered service whether to offer Ban.
 	var svc := GSRegistry.get_service(GSModerationManager.SERVICE)
 	_check(svc != null and svc.has_method(&"viewer_may_moderate") and svc.has_method(&"ban_uid"), "the registered service answers viewer_may_moderate and ban_uid")
